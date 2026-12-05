@@ -1,0 +1,61 @@
+rules_version = '2';
+
+// Dán toàn bộ file này vào Firebase Console → Firestore Database → Rules → Publish.
+// Thay email bên dưới bằng Gmail của cô dâu / chú rể (người được xem trang quản trị).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.email in ['email-cua-ban@gmail.com'];
+    }
+    function owner(uid) { return request.auth != null && request.auth.uid == uid; }
+    function text(v, max) { return v is string && v.size() <= max; }
+
+    function validPerformance(p) {
+      return p is map
+        && p.keys().hasOnly(['type', 'title', 'performers', 'duration', 'eventId', 'note'])
+        && p.type in ['none', 'music', 'speech', 'other']
+        && text(p.get('title', ''), 120)
+        && text(p.get('performers', ''), 120)
+        && text(p.get('note', ''), 300)
+        && text(p.get('eventId', ''), 40)
+        && p.get('duration', 0) is int && p.get('duration', 0) >= 0 && p.get('duration', 0) <= 30;
+    }
+    function validPublicPerformance(p) {
+      return p == null || (p is map
+        && p.keys().hasOnly(['type', 'title', 'eventId'])
+        && p.type in ['music', 'speech', 'other']
+        && text(p.get('title', ''), 120)
+        && text(p.get('eventId', ''), 40));
+    }
+
+    // Phản hồi đầy đủ: khách chỉ đọc/sửa được của chính mình, admin đọc được tất cả.
+    match /rsvps/{uid} {
+      allow read: if owner(uid) || isAdmin();
+      allow delete: if isAdmin();
+      allow create, update: if owner(uid)
+        && request.resource.data.keys().hasOnly(['name', 'side', 'attendance', 'guests', 'wish', 'performance', 'invitee', 'createdAt', 'updatedAt'])
+        && text(request.resource.data.name, 100) && request.resource.data.name.size() > 0
+        && request.resource.data.side in ['Nhà trai', 'Nhà gái', 'Cả hai']
+        && request.resource.data.attendance in ['yes', 'no']
+        && request.resource.data.guests is int
+        && request.resource.data.guests >= 0 && request.resource.data.guests <= 10
+        && text(request.resource.data.wish, 1500)
+        && text(request.resource.data.invitee, 100)
+        && validPerformance(request.resource.data.performance);
+    }
+
+    // Sổ lời chúc công khai. Muốn ẩn lời chúc nào: xoá trong trang quản trị hoặc Console.
+    match /wishes/{uid} {
+      allow read: if true;
+      allow delete: if owner(uid) || isAdmin();
+      allow create, update: if owner(uid)
+        && request.resource.data.keys().hasOnly(['name', 'side', 'wish', 'performance', 'createdAt', 'updatedAt'])
+        && text(request.resource.data.name, 100) && request.resource.data.name.size() > 0
+        && text(request.resource.data.side, 20)
+        && text(request.resource.data.wish, 1500)
+        && validPublicPerformance(request.resource.data.performance);
+    }
+  }
+}
